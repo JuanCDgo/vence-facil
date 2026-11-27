@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { LiquidacionModal, type ModoModal } from './components/LiquidacionModal';
 import {
   calcularResumenRiesgo,
   crearLotesDeEjemplo,
@@ -12,6 +13,7 @@ import {
   type EstadoVencimiento,
   type LoteMercaderia,
 } from './domain/lotes';
+import { puedeLiquidarLote } from './domain/ofertas';
 
 const STORAGE_KEY = 'vence_facil_lotes_v1';
 
@@ -49,6 +51,9 @@ export function App(): React.JSX.Element {
   const [fechaVencimiento, setFechaVencimiento] = useState(() => sumarDiasISO(hoyISO, 7));
   const [errorForm, setErrorForm] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<FiltroUrgencia>('todos');
+  const [modalAbierto, setModalAbierto] = useState(false);
+  const [modoModal, setModoModal] = useState<ModoModal>('oferta');
+  const [loteEnOferta, setLoteEnOferta] = useState<LoteMercaderia | null>(null);
 
   useEffect(() => {
     try {
@@ -121,6 +126,22 @@ export function App(): React.JSX.Element {
     setLotes(crearLotesDeEjemplo(hoyISO));
   }
 
+  function handleAbrirOferta(lote: LoteMercaderia): void {
+    setLoteEnOferta(lote);
+    setModoModal('oferta');
+    setModalAbierto(true);
+  }
+
+  function handleAbrirQrDirecto(): void {
+    setLoteEnOferta(null);
+    setModoModal('qr');
+    setModalAbierto(true);
+  }
+
+  function handleCerrarModal(): void {
+    setModalAbierto(false);
+  }
+
   return (
     <div className="app-shell">
       <header className="top-header">
@@ -128,7 +149,12 @@ export function App(): React.JSX.Element {
           <span className="eyebrow">Control de Mostrador</span>
           <h1>VenceFácil</h1>
         </div>
-        <div className="header-date">Hoy: {formatearFechaCortaAr(hoyISO)}</div>
+        <div className="header-right">
+          <button type="button" className="btn-qr-header" onClick={handleAbrirQrDirecto}>
+            Cobrar QR
+          </button>
+          <div className="header-date">Hoy: {formatearFechaCortaAr(hoyISO)}</div>
+        </div>
       </header>
 
       <section className="risk-banner" aria-label="Resumen de mercadería en riesgo">
@@ -293,6 +319,15 @@ export function App(): React.JSX.Element {
                       <span className="lote-total-label">Valor lote</span>
                       <strong>{formatMoneyAr(ev.valorTotal)}</strong>
                     </div>
+                    {puedeLiquidarLote(ev.estado) ? (
+                      <button
+                        type="button"
+                        className="btn-offer"
+                        onClick={() => handleAbrirOferta(lote)}
+                      >
+                        Liquidar / Armar Oferta
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn-ghost-danger"
@@ -308,6 +343,13 @@ export function App(): React.JSX.Element {
           </ul>
         )}
       </section>
+
+      <LiquidacionModal
+        lote={loteEnOferta}
+        modoInicial={modoModal}
+        abierto={modalAbierto}
+        onClose={handleCerrarModal}
+      />
     </div>
   );
 }
