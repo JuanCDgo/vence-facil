@@ -1,5 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { formatearFechaCortaAr, formatMoneyAr, parseMoneyAr, type LoteMercaderia } from '../domain/lotes';
+import type { IdentidadComercio } from '../domain/identidad';
+import {
+  formatearFechaCortaAr,
+  formatMoneyAr,
+  parseMoneyAr,
+  type LoteMercaderia,
+} from '../domain/lotes';
 import {
   calcularOfertaLiquidacion,
   construirPayloadCobroQR,
@@ -9,24 +15,22 @@ import {
   OPCIONES_DESCUENTO,
   type TipoDescuento,
 } from '../domain/ofertas';
+import {
+  construirDatosPlacaOferta,
+  renderizarPlacaOfertaPng,
+  type PlacaRenderizada,
+} from '../domain/placaOferta';
 
-const ALIAS_STORAGE_KEY = 'vence_facil_alias_v1';
-
-export type ModoModal = 'oferta' | 'qr';
+export type ModoModal = 'oferta' | 'placa' | 'qr';
 
 interface LiquidacionModalProps {
   lote: LoteMercaderia | null;
   modoInicial: ModoModal;
   abierto: boolean;
+  identidad: IdentidadComercio;
+  onActualizarAlias: (alias: string) => void;
+  onAbrirConfig: () => void;
   onClose: () => void;
-}
-
-function leerAliasGuardado(): string {
-  try {
-    return localStorage.getItem(ALIAS_STORAGE_KEY) ?? '';
-  } catch {
-    return '';
-  }
 }
 
 async function copiarAlPortapapeles(texto: string): Promise<boolean> {
@@ -58,6 +62,9 @@ export function LiquidacionModal({
   lote,
   modoInicial,
   abierto,
+  identidad,
+  onActualizarAlias,
+  onAbrirConfig,
   onClose,
 }: LiquidacionModalProps): React.JSX.Element {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -65,10 +72,12 @@ export function LiquidacionModal({
 
   const [modo, setModo] = useState<ModoModal>(modoInicial);
   const [descuento, setDescuento] = useState<TipoDescuento>('30');
-  const [aliasOCbu, setAliasOCbu] = useState<string>(() => leerAliasGuardado());
   const [montoQrInput, setMontoQrInput] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [placa, setPlaca] = useState<PlacaRenderizada | null>(null);
+  const [placaError, setPlacaError] = useState<string | null>(null);
+  const [estadoCompartir, setEstadoCompartir] = useState<string | null>(null);
   const [copiadoTexto, setCopiadoTexto] = useState(false);
   const [copiadoAlias, setCopiadoAlias] = useState(false);
 
@@ -79,12 +88,17 @@ export function LiquidacionModal({
 
   const textoWhatsApp = useMemo(() => {
     if (!lote || !oferta) return '';
-    return generarTextoOfertaWhatsApp(lote, oferta);
-  }, [lote, oferta]);
+    return generarTextoOfertaWhatsApp(lote, oferta, identidad.nombre);
+  }, [lote, oferta, identidad.nombre]);
 
   const urlWhatsApp = useMemo(() => {
     return textoWhatsApp ? construirUrlWhatsApp(textoWhatsApp) : '#';
   }, [textoWhatsApp]);
+
+  const datosPlaca = useMemo(() => {
+    if (!lote || !oferta) return null;
+    return construirDatosPlacaOferta(lote, oferta, identidad);
+  }, [lote, oferta, identidad]);
 
   // Sincronizar modo y descuento cuando se abre el modal
   useEffect(() => {
@@ -93,6 +107,7 @@ export function LiquidacionModal({
     setDescuento('30');
     setCopiadoTexto(false);
     setCopiadoAlias(false);
+    setEstadoCompartir(null);
   }, [abierto, lote, modoInicial]);
 
   // Actualizar monto sugerido cuando cambia el lote u oferta
@@ -104,24 +119,13 @@ export function LiquidacionModal({
     }
   }, [oferta, lote]);
 
-  // Persistir Alias/CBU en localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(ALIAS_STORAGE_KEY, aliasOCbu);
-    } catch {
-      // Ignorar si localStorage no está disponible
-    }
-  }, [aliasOCbu]);
-
-  // Control nativo de <dialog> con showModal() y fallback de light-dismiss para navegadores sin closedby
+  // Control nativo de <dialog> con showModal()
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (abierto) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
+      if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
     }
@@ -137,7 +141,7 @@ export function LiquidacionModal({
     };
     dialog.addEventListener('close', handleClose);
 
-    // Fallback de light-dismiss solo si el navegador no soporta `closedBy` nativo
+    // Fallback de light-dismiss para navegadores sin `closedBy` nativo
     let cleanupFallback: (() => void) | undefined;
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       let pressedOutside = false;
@@ -179,11 +183,11 @@ export function LiquidacionModal({
 
   const payloadQr = useMemo(() => {
     return construirPayloadCobroQR({
-      aliasOCbu,
+      aliasOCbu: identidad.aliasOCbu,
       monto: montoNumericoQr,
       concepto: conceptoQr,
     });
-  }, [aliasOCbu, montoNumericoQr, conceptoQr]);
+  }, [identidad.aliasOCbu, montoNumericoQr, conceptoQr]);
 
   // Generar QR 100% offline con librería qrcode
   useEffect(() => {
@@ -214,6 +218,29 @@ export function LiquidacionModal({
     };
   }, [abierto, modo, payloadQr]);
 
+  // Generar Placa 9:16 (1080x1920) 100% offline en Canvas
+  useEffect(() => {
+    if (!abierto || modo !== 'placa' || !datosPlaca) return;
+    let cancelado = false;
+    setPlacaError(null);
+    setEstadoCompartir(null);
+
+    renderizarPlacaOfertaPng(datosPlaca)
+      .then((res) => {
+        if (!cancelado) setPlaca(res);
+      })
+      .catch(() => {
+        if (!cancelado) {
+          setPlaca(null);
+          setPlacaError('No se pudo generar la placa PNG en este navegador.');
+        }
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [abierto, modo, datosPlaca]);
+
   async function handleCopiarTexto(): Promise<void> {
     const ok = await copiarAlPortapapeles(textoWhatsApp);
     if (ok) {
@@ -223,7 +250,7 @@ export function LiquidacionModal({
   }
 
   async function handleCopiarAlias(): Promise<void> {
-    const limpio = aliasOCbu.trim();
+    const limpio = identidad.aliasOCbu.trim();
     if (!limpio) return;
     const ok = await copiarAlPortapapeles(limpio);
     if (ok) {
@@ -232,9 +259,62 @@ export function LiquidacionModal({
     }
   }
 
+  function handleDescargarPlaca(): void {
+    if (!placa) return;
+    const url = URL.createObjectURL(placa.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = placa.filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setEstadoCompartir('Placa PNG 1080x1920 descargada. Lista para subir a Historias o Estados.');
+  }
+
+  async function handleCompartirPlaca(): Promise<void> {
+    if (!placa) return;
+    const archivo = new File([placa.blob], placa.filename, { type: 'image/png' });
+
+    if (
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [archivo] })
+    ) {
+      try {
+        await navigator.share({
+          files: [archivo],
+          title: lote ? `Oferta ${lote.producto}` : 'Oferta de liquidación',
+          text: textoWhatsApp,
+        });
+        setEstadoCompartir('Compartido correctamente.');
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        handleDescargarPlaca();
+      }
+      return;
+    }
+
+    handleDescargarPlaca();
+  }
+
   function handleCerrar(): void {
     dialogRef.current?.close();
   }
+
+  const eyebrowTexto =
+    modo === 'oferta'
+      ? 'Liquidación rápida'
+      : modo === 'placa'
+        ? 'Placa 9:16 — Instagram Stories y Estados WA'
+        : 'Cobro en mostrador (100% offline)';
+
+  const tituloTexto =
+    modo === 'qr'
+      ? 'Cobrar con QR / Alias'
+      : lote
+        ? lote.producto
+        : 'Liquidación';
 
   return (
     <dialog
@@ -245,11 +325,9 @@ export function LiquidacionModal({
     >
       <div className="modal-header">
         <div>
-          <span className="eyebrow">
-            {modo === 'oferta' ? 'Liquidación rápida' : 'Cobro en mostrador (100% offline)'}
-          </span>
+          <span className="eyebrow">{eyebrowTexto}</span>
           <h1 id={titleId} className="modal-title">
-            {modo === 'oferta' && lote ? lote.producto : 'Cobrar con QR / Alias'}
+            {tituloTexto}
           </h1>
         </div>
         <button
@@ -298,7 +376,9 @@ export function LiquidacionModal({
           <div className="offer-price-box">
             <div className="offer-price-main">
               <span className="offer-price-label">
-                {oferta.tipo === '2x1' ? 'Precio promo (2 unidades)' : 'Precio liquidación unitario'}
+                {oferta.tipo === '2x1'
+                  ? 'Precio promo (2 unidades)'
+                  : 'Precio liquidación unitario'}
               </span>
               <strong className="offer-price-amount">
                 {formatMoneyAr(oferta.precioPromoCobro)}
@@ -315,13 +395,21 @@ export function LiquidacionModal({
             </div>
           </div>
 
+          <button
+            type="button"
+            className="btn-poster-cta"
+            onClick={() => setModo('placa')}
+          >
+            Armar Placa Historia / Estado (9:16)
+          </button>
+
           <div className="field-group">
-            <label htmlFor="wa-preview-text">Texto listo para WhatsApp (sin emojis)</label>
+            <label htmlFor="wa-preview-text">Texto para grupos o difusión (sin emojis)</label>
             <textarea
               id="wa-preview-text"
               className="wa-preview"
               readOnly
-              rows={7}
+              rows={6}
               value={textoWhatsApp}
             />
           </div>
@@ -343,6 +431,62 @@ export function LiquidacionModal({
             </button>
           </div>
         </div>
+      ) : modo === 'placa' && lote && oferta ? (
+        <div className="modal-body">
+          {!identidad.logoBase64 || !identidad.direccion.trim() ? (
+            <div className="poster-tip-banner">
+              <span>
+                Tip: cargá el logo y la dirección de tu local para que salgan visibles en la placa.
+              </span>
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => {
+                  handleCerrar();
+                  onAbrirConfig();
+                }}
+              >
+                Configurar Mi Local
+              </button>
+            </div>
+          ) : null}
+
+          <div className="poster-preview-stage">
+            {placa ? (
+              <img
+                src={placa.dataUrl}
+                alt={`Placa vertical 9:16 de oferta para ${lote.producto}`}
+                className="poster-preview-img"
+              />
+            ) : (
+              <p className="qr-empty-hint">{placaError ?? 'Generando placa 1080x1920...'}</p>
+            )}
+          </div>
+
+          {estadoCompartir ? <p className="backup-success">{estadoCompartir}</p> : null}
+
+          <div className="modal-actions-grid">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleCompartirPlaca}
+              disabled={!placa}
+            >
+              Compartir en Historia / Estado
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleDescargarPlaca}
+              disabled={!placa}
+            >
+              Descargar PNG (1080x1920)
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setModo('oferta')}>
+              Volver a la oferta
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="modal-body">
           <div className="field-group">
@@ -353,14 +497,14 @@ export function LiquidacionModal({
                 type="text"
                 autoFocus
                 placeholder="Ej: almacen.donpepe.mp"
-                value={aliasOCbu}
-                onChange={(e) => setAliasOCbu(e.target.value)}
+                value={identidad.aliasOCbu}
+                onChange={(e) => onActualizarAlias(e.target.value)}
               />
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={handleCopiarAlias}
-                disabled={!aliasOCbu.trim()}
+                disabled={!identidad.aliasOCbu.trim()}
               >
                 {copiadoAlias ? 'Alias copiado' : 'Copiar Alias'}
               </button>
@@ -380,19 +524,19 @@ export function LiquidacionModal({
           </div>
 
           <div className="qr-stage">
-            {aliasOCbu.trim() ? (
+            {identidad.aliasOCbu.trim() ? (
               qrDataUrl ? (
                 <>
                   <img
                     src={qrDataUrl}
-                    alt={`Código QR de cobro para ${aliasOCbu.trim()}`}
+                    alt={`Código QR de cobro para ${identidad.aliasOCbu.trim()}`}
                     className="qr-image"
                     width={220}
                     height={220}
                   />
                   <div className="qr-caption">
                     <strong>{formatMoneyAr(montoNumericoQr)}</strong>
-                    <span>Alias/CBU: {aliasOCbu.trim()}</span>
+                    <span>Alias/CBU: {identidad.aliasOCbu.trim()}</span>
                     <span className="qr-concept">{conceptoQr}</span>
                   </div>
                 </>
@@ -404,7 +548,8 @@ export function LiquidacionModal({
               )
             ) : (
               <p className="qr-empty-hint">
-                Ingresá tu Alias o CBU arriba para generar el QR real al instante (funciona sin internet).
+                Ingresá tu Alias o CBU arriba para generar el QR real al instante (funciona sin
+                internet).
               </p>
             )}
           </div>

@@ -1,5 +1,10 @@
 export type EstadoVencimiento = 'vencido' | 'critico' | 'alerta' | 'ok';
 
+export const MAX_CANTIDAD_LOTE = 1000;
+export const MAX_PRECIO_UNITARIO_ARS = 1_000_000;
+export const MIN_DIAS_VENCIMIENTO = -365;
+export const MAX_DIAS_VENCIMIENTO = 365 * 5;
+
 export interface LoteMercaderia {
   id: string;
   producto: string;
@@ -97,6 +102,120 @@ export function formatearFechaCortaAr(fechaISO: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fechaISO.trim());
   if (!match) return fechaISO;
   return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export type ResultadoValidacionLote =
+  | {
+      ok: true;
+      data: {
+        producto: string;
+        cantidad: number;
+        precioUnitario: number;
+        fechaVencimiento: string;
+      };
+    }
+  | { ok: false; error: string };
+
+export type ResultadoValidacionEdicion =
+  | { ok: true; data: { cantidad: number; precioUnitario: number } }
+  | { ok: false; error: string };
+
+function esFechaISOReal(fechaISO: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fechaISO.trim());
+  if (!match) return false;
+  const anio = Number(match[1]);
+  const mes = Number(match[2]);
+  const dia = Number(match[3]);
+  const dt = new Date(Date.UTC(anio, mes - 1, dia));
+  return (
+    dt.getUTCFullYear() === anio &&
+    dt.getUTCMonth() === mes - 1 &&
+    dt.getUTCDate() === dia
+  );
+}
+
+export function validarEdicionLote(
+  cantidadRaw: string | number,
+  precioRaw: string | number
+): ResultadoValidacionEdicion {
+  const cantidad =
+    typeof cantidadRaw === 'number'
+      ? Math.floor(cantidadRaw)
+      : Number.parseInt(String(cantidadRaw).trim(), 10);
+
+  if (!Number.isFinite(cantidad) || cantidad < 1) {
+    return { ok: false, error: 'La cantidad debe ser al menos 1 unidad.' };
+  }
+  if (cantidad > MAX_CANTIDAD_LOTE) {
+    return {
+      ok: false,
+      error: `La cantidad máxima por lote es ${MAX_CANTIDAD_LOTE.toLocaleString('es-AR')} unidades.`,
+    };
+  }
+
+  const precioUnitario = parseMoneyAr(precioRaw);
+  if (precioUnitario <= 0) {
+    return { ok: false, error: 'Ingresá un precio unitario válido en ARS $.' };
+  }
+  if (precioUnitario > MAX_PRECIO_UNITARIO_ARS) {
+    return {
+      ok: false,
+      error: `El precio unitario máximo permitido es ${formatMoneyAr(MAX_PRECIO_UNITARIO_ARS)}.`,
+    };
+  }
+
+  return { ok: true, data: { cantidad, precioUnitario } };
+}
+
+export function validarDatosLote(
+  input: {
+    producto: string;
+    cantidad: string | number;
+    precioUnitario: string | number;
+    fechaVencimiento: string;
+  },
+  hoyISO: string = obtenerHoyArgentinaISO()
+): ResultadoValidacionLote {
+  const nombre = input.producto.trim();
+  if (nombre.length < 2) {
+    return { ok: false, error: 'Ingresá el nombre del producto (mínimo 2 caracteres).' };
+  }
+  if (nombre.length > 80) {
+    return { ok: false, error: 'El nombre del producto puede tener hasta 80 caracteres.' };
+  }
+  if (!/\p{L}/u.test(nombre)) {
+    return {
+      ok: false,
+      error: 'El nombre del producto debe incluir letras (no puede ser solo números).',
+    };
+  }
+
+  const edicion = validarEdicionLote(input.cantidad, input.precioUnitario);
+  if (!edicion.ok) return edicion;
+
+  const fecha = input.fechaVencimiento.trim();
+  if (!esFechaISOReal(fecha)) {
+    return { ok: false, error: 'Elegí una fecha de vencimiento válida.' };
+  }
+
+  const fechaMin = sumarDiasISO(hoyISO, MIN_DIAS_VENCIMIENTO);
+  const fechaMax = sumarDiasISO(hoyISO, MAX_DIAS_VENCIMIENTO);
+  if (fecha < fechaMin || fecha > fechaMax) {
+    return {
+      ok: false,
+      error: `La fecha debe estar entre ${formatearFechaCortaAr(fechaMin)} y ${formatearFechaCortaAr(fechaMax)}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      producto: nombre,
+      cantidad: edicion.data.cantidad,
+      precioUnitario: edicion.data.precioUnitario,
+      fechaVencimiento: fecha,
+    },
+  };
 }
 
 export function evaluarLote(

@@ -6,6 +6,8 @@ import {
   ordenarLotesPorUrgencia,
   parseMoneyAr,
   sumarDiasISO,
+  validarDatosLote,
+  validarEdicionLote,
   type LoteMercaderia,
 } from './lotes';
 
@@ -91,5 +93,61 @@ describe('semáforo de vencimientos y plata en riesgo', () => {
 
     const ordenados = ordenarLotesPorUrgencia(lotes);
     expect(ordenados.map((l) => l.id)).toEqual(['3', '2', '1']);
+  });
+});
+
+describe('validaciones de carga y edición de lotes (negocios chicos)', () => {
+  const hoy = '2026-11-27';
+
+  it('rechaza nombres solo con números pero acepta nombres reales con números', () => {
+    const soloNumeros = validarDatosLote(
+      {
+        producto: '22222222344556',
+        cantidad: '10',
+        precioUnitario: '1500',
+        fechaVencimiento: '2026-12-10',
+      },
+      hoy
+    );
+    expect(soloNumeros.ok).toBe(false);
+
+    const valido = validarDatosLote(
+      {
+        producto: '7Up 500ml',
+        cantidad: '12',
+        precioUnitario: '1.800',
+        fechaVencimiento: '2026-12-10',
+      },
+      hoy
+    );
+    expect(valido.ok).toBe(true);
+  });
+
+  it('limita stock a 1..1.000, precio hasta $ 1.000.000 y vencimiento entre -1 año y +5 años', () => {
+    expect(validarEdicionLote('1001', '1000').ok).toBe(false);
+    expect(validarEdicionLote('10', '1.000.001').ok).toBe(false);
+    expect(validarEdicionLote('1000', '1.000.000').ok).toBe(true);
+
+    const fechaLejana = validarDatosLote(
+      {
+        producto: 'Leche Entera 1L',
+        cantidad: '5',
+        precioUnitario: '1500',
+        fechaVencimiento: '2057-12-31',
+      },
+      hoy
+    );
+    expect(fechaLejana.ok).toBe(false);
+
+    const fechaMuyVieja = validarDatosLote(
+      {
+        producto: 'Leche Entera 1L',
+        cantidad: '5',
+        precioUnitario: '1500',
+        fechaVencimiento: '2024-01-01',
+      },
+      hoy
+    );
+    expect(fechaMuyVieja.ok).toBe(false);
   });
 });
