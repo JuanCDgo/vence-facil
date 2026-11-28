@@ -1,3 +1,7 @@
+import {
+  sanitizarCatalogoCodigos,
+  type CatalogoCodigos,
+} from './catalogoCodigos';
 import { obtenerHoyArgentinaISO, parseMoneyAr, type LoteMercaderia } from './lotes';
 import { sanitizarIdentidad, type IdentidadComercio } from './identidad';
 
@@ -7,6 +11,7 @@ export interface RespaldoVenceFacil {
   exportadoEn: string;
   identidad: IdentidadComercio;
   lotes: LoteMercaderia[];
+  catalogoCodigos: CatalogoCodigos;
 }
 
 export type ResultadoImportacion =
@@ -16,7 +21,8 @@ export type ResultadoImportacion =
 export function serializarRespaldo(
   identidad: IdentidadComercio,
   lotes: readonly LoteMercaderia[],
-  exportadoEn: string = obtenerHoyArgentinaISO()
+  exportadoEn: string = obtenerHoyArgentinaISO(),
+  catalogoCodigos: CatalogoCodigos = {}
 ): string {
   const payload: RespaldoVenceFacil = {
     version: 1,
@@ -24,6 +30,7 @@ export function serializarRespaldo(
     exportadoEn,
     identidad: sanitizarIdentidad(identidad),
     lotes: [...lotes],
+    catalogoCodigos: sanitizarCatalogoCodigos(catalogoCodigos),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -84,6 +91,7 @@ export function parsearRespaldo(rawJson: string): ResultadoImportacion {
   }
 
   const identidad = sanitizarIdentidad(obj.identidad);
+  const catalogoCodigos = sanitizarCatalogoCodigos(obj.catalogoCodigos);
   const exportadoEn =
     typeof obj.exportadoEn === 'string' && obj.exportadoEn.trim() ? obj.exportadoEn.trim() : hoy;
 
@@ -95,6 +103,7 @@ export function parsearRespaldo(rawJson: string): ResultadoImportacion {
       exportadoEn,
       identidad,
       lotes: lotesValidos,
+      catalogoCodigos,
     },
   };
 }

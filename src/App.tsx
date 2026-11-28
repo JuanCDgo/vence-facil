@@ -1,6 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfigRespaldoModal } from './components/ConfigRespaldoModal';
 import { LiquidacionModal, type ModoModal } from './components/LiquidacionModal';
+import { ScannerModal } from './components/ScannerModal';
+import {
+  buscarSugerenciaOnline,
+  guardarCatalogoCodigos,
+  leerCatalogoCodigos,
+  registrarProductoEnCatalogo,
+  type CatalogoCodigos,
+} from './domain/catalogoCodigos';
 import {
   guardarIdentidad,
   leerIdentidadGuardada,
@@ -55,6 +63,9 @@ export function App(): React.JSX.Element {
   const hoyISO = useMemo(() => obtenerHoyArgentinaISO(), []);
   const [lotes, setLotes] = useState<LoteMercaderia[]>(() => leerLotesGuardados());
   const [identidad, setIdentidad] = useState<IdentidadComercio>(() => leerIdentidadGuardada());
+  const [catalogoCodigos, setCatalogoCodigos] = useState<CatalogoCodigos>(() =>
+    leerCatalogoCodigos()
+  );
 
   // Campos de Alta Rápida (10 segundos)
   const [producto, setProducto] = useState('');
@@ -63,6 +74,10 @@ export function App(): React.JSX.Element {
   const [fechaVencimiento, setFechaVencimiento] = useState(() => sumarDiasISO(hoyISO, 7));
   const [errorForm, setErrorForm] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<FiltroUrgencia>('todos');
+  const [codigoActivo, setCodigoActivo] = useState<string | null>(null);
+  const [avisoCodigo, setAvisoCodigo] = useState<string | null>(null);
+  const productoRef = useRef('');
+  productoRef.current = producto;
 
   // Edición inline de precio / stock
   const [editandoId, setEditandoId] = useState<string | null>(null);
@@ -78,6 +93,7 @@ export function App(): React.JSX.Element {
   const [modoModal, setModoModal] = useState<ModoModal>('oferta');
   const [loteEnOferta, setLoteEnOferta] = useState<LoteMercaderia | null>(null);
   const [configAbierto, setConfigAbierto] = useState(false);
+  const [scannerAbierto, setScannerAbierto] = useState(false);
 
   useEffect(() => {
     try {
@@ -90,6 +106,10 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     guardarIdentidad(identidad);
   }, [identidad]);
+
+  useEffect(() => {
+    guardarCatalogoCodigos(catalogoCodigos);
+  }, [catalogoCodigos]);
 
   const resumen = useMemo(() => calcularResumenRiesgo(lotes, hoyISO), [lotes, hoyISO]);
   const lotesOrdenados = useMemo(() => ordenarLotesPorUrgencia(lotes), [lotes]);
@@ -134,9 +154,21 @@ export function App(): React.JSX.Element {
     };
 
     setLotes((prev) => [nuevoLote, ...prev]);
+    if (codigoActivo) {
+      setCatalogoCodigos((prev) =>
+        registrarProductoEnCatalogo(prev, {
+          codigo: codigoActivo,
+          producto: validacion.data.producto,
+          precioUnitario: validacion.data.precioUnitario,
+          hoyISO,
+        })
+      );
+    }
     setProducto('');
     setCantidadInput('1');
     setPrecioInput('');
+    setCodigoActivo(null);
+    setAvisoCodigo(null);
     setErrorForm(null);
   }
 
@@ -214,8 +246,39 @@ export function App(): React.JSX.Element {
   function handleImportarRespaldo(respaldo: RespaldoVenceFacil): void {
     setIdentidad(respaldo.identidad);
     setLotes(respaldo.lotes);
+    setCatalogoCodigos(respaldo.catalogoCodigos);
     setEditandoId(null);
   }
+
+  const handleCodigoDetectado = useCallback(
+    (codigo: string): void => {
+      setCodigoActivo(codigo);
+      setErrorForm(null);
+
+      const memorizado = catalogoCodigos[codigo];
+      if (memorizado) {
+        setProducto(memorizado.producto);
+        setPrecioInput(String(memorizado.ultimoPrecio));
+        setAvisoCodigo(`Reconocido de tu local (cód. ${codigo}). Elegí fecha y guardá.`);
+        return;
+      }
+
+      setAvisoCodigo(`Código ${codigo} nuevo. Buscando sugerencia... (al guardar queda memorizado)`);
+      void buscarSugerenciaOnline(codigo).then((sugerencia) => {
+        if (sugerencia && !productoRef.current.trim()) {
+          setProducto(sugerencia);
+          setAvisoCodigo(
+            `Sugerencia encontrada para cód. ${codigo}. Revisá precio y guardá para memorizarlo.`
+          );
+        } else {
+          setAvisoCodigo(
+            `Código ${codigo} listo. Cargá nombre y precio una sola vez para recordarlo siempre.`
+          );
+        }
+      });
+    },
+    [catalogoCodigos]
+  );
 
   return (
     <div className="app-shell">
@@ -283,7 +346,16 @@ export function App(): React.JSX.Element {
         <h2 className="section-title">Cargar mercadería (10 seg)</h2>
         <form onSubmit={handleAgregarLote} className="quick-form">
           <div className="field-group field-product">
-            <label htmlFor="input-producto">Producto / Lote</label>
+            <div className="product-label-row">
+              <label htmlFor="input-producto">Producto / Lote</label>
+              <button
+                type="button"
+                className="btn-scan-inline"
+                onClick={() => setScannerAbierto(true)}
+              >
+                Escanear código
+              </button>
+            </div>
             <input
               id="input-producto"
               type="text"
@@ -292,6 +364,21 @@ export function App(): React.JSX.Element {
               value={producto}
               onChange={(e) => setProducto(e.target.value)}
             />
+            {avisoCodigo ? (
+              <div className="barcode-status-pill">
+                <span>{avisoCodigo}</span>
+                <button
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => {
+                    setCodigoActivo(null);
+                    setAvisoCodigo(null);
+                  }}
+                >
+                  Quitar
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="field-row">
@@ -544,10 +631,17 @@ export function App(): React.JSX.Element {
         abierto={configAbierto}
         identidad={identidad}
         lotes={lotes}
+        catalogoCodigos={catalogoCodigos}
         hoyISO={hoyISO}
         onGuardarIdentidad={setIdentidad}
         onImportarRespaldo={handleImportarRespaldo}
         onClose={() => setConfigAbierto(false)}
+      />
+
+      <ScannerModal
+        abierto={scannerAbierto}
+        onCodigoDetectado={handleCodigoDetectado}
+        onClose={() => setScannerAbierto(false)}
       />
     </div>
   );

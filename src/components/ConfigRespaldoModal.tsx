@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import type { CatalogoCodigos } from '../domain/catalogoCodigos';
 import { comprimirLogoABase64, type IdentidadComercio } from '../domain/identidad';
 import type { LoteMercaderia } from '../domain/lotes';
 import {
@@ -12,6 +13,7 @@ interface ConfigRespaldoModalProps {
   abierto: boolean;
   identidad: IdentidadComercio;
   lotes: readonly LoteMercaderia[];
+  catalogoCodigos: CatalogoCodigos;
   hoyISO: string;
   onGuardarIdentidad: (nueva: IdentidadComercio) => void;
   onImportarRespaldo: (respaldo: RespaldoVenceFacil) => void;
@@ -22,6 +24,7 @@ export function ConfigRespaldoModal({
   abierto,
   identidad,
   lotes,
+  catalogoCodigos,
   hoyISO,
   onGuardarIdentidad,
   onImportarRespaldo,
@@ -140,7 +143,7 @@ export function ConfigRespaldoModal({
       aliasOCbu: aliasOCbu.trim(),
       logoBase64,
     };
-    const contenido = serializarRespaldo(identidadActual, lotes, hoyISO);
+    const contenido = serializarRespaldo(identidadActual, lotes, hoyISO, catalogoCodigos);
     const blob = new Blob([contenido], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -150,9 +153,10 @@ export function ConfigRespaldoModal({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    const totalCodigos = Object.keys(catalogoCodigos).length;
     setEstadoBackup({
       tipo: 'ok',
-      texto: `Respaldo descargado (${lotes.length} lotes). Subilo a tu Google Drive para mantenerlo a salvo.`,
+      texto: `Respaldo descargado (${lotes.length} lotes y ${totalCodigos} códigos memorizados). Subilo a tu Google Drive para mantenerlo a salvo.`,
     });
   }
 
