@@ -151,11 +151,11 @@ export async function renderizarPlacaOfertaPng(datos: DatosPlacaOferta): Promise
     throw new Error('No se pudo inicializar el lienzo para generar la placa.');
   }
 
-  // 1. Fondo degradado oscuro de alto contraste
+  // 1. Fondo degradado oscuro de alto contraste (sistema visual Stitch)
   const grad = ctx.createLinearGradient(0, 0, PLACA_ANCHO, PLACA_ALTO);
-  grad.addColorStop(0, '#0f172a');
-  grad.addColorStop(0.55, '#121316');
-  grad.addColorStop(1, '#091a14');
+  grad.addColorStop(0, '#0B0F14');
+  grad.addColorStop(0.55, '#121820');
+  grad.addColorStop(1, '#091A14');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, PLACA_ANCHO, PLACA_ALTO);
 
